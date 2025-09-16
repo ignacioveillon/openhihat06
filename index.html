@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Open Hi-Hat Upbeat</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.min.js"></script>
+  <style>
+    body {
+      font-family: sans-serif;
+      padding: 20px;
+      background: #111;
+      color: #fff;
+    }
+    h1 { margin-bottom: 20px; }
+    .controls { margin-top: 20px; }
+    .control-group { margin-bottom: 15px; }
+    label { display: inline-block; width: 120px; }
+    input[type=range] { width: 200px; }
+    button {
+      margin-right: 10px;
+      padding: 10px 20px;
+      border-radius: 6px;
+      border: none;
+      background: #4cafef;
+      color: #000;
+      cursor: pointer;
+    }
+    button:hover { background: #3a9dd9; }
+  </style>
+</head>
+<body>
+  <h1>Open Hi-Hat Upbeat</h1>
+
+  <div class="controls">
+    <div class="control-group">
+      <button id="startAll">Start Both Layers</button>
+      <button id="stopAll">Stop Both Layers</button>
+    </div>
+    <div class="control-group">
+      <label for="busGain">Hi-Hat Volume:</label>
+      <input id="busGain" type="range" min="0" max="1" step="0.01" value="0.5" />
+      <span id="busGainVal">0.5</span>
+    </div>
+  </div>
+
+  <script>
+    let currentNote = "C7";
+
+    // ---------- FM Synth ----------
+    const metallicFM = new Tone.FMSynth({
+      harmonicity: 8,
+      modulationIndex: 32,
+      oscillator: { type: "square" },
+      envelope: { attack: 0.001, decay: 0.214, sustain: 0, release: 0 },
+      modulation: { type: "square" },
+      modulationEnvelope: { attack: 0.001, decay: 0.214, sustain: 0, release: 0 }
+    });
+
+    const gainNode = new Tone.Gain(0.5);
+    const hpFilter = new Tone.Filter(6000, "highpass");
+    metallicFM.connect(gainNode).connect(hpFilter);
+
+    // ---------- Noise Layer ----------
+    const noise = new Tone.Noise("white");
+    const noiseEnv = new Tone.AmplitudeEnvelope({ attack: 0.001, decay: 0.43, sustain: 0, release: 0 });
+    const noiseVolume = new Tone.Gain(0.25);
+    const noiseHPFilter = new Tone.Filter(6000, "highpass");
+    noise.connect(noiseEnv);
+    noiseEnv.connect(noiseVolume);
+    noiseVolume.connect(noiseHPFilter);
+
+    // ---------- Hi-Hat Bus ----------
+    const hiHatBus = new Tone.Gain(0.5);
+    hpFilter.connect(hiHatBus);
+    noiseHPFilter.connect(hiHatBus);
+
+    // ---------- Compressor ----------
+    const comp = new Tone.Compressor({ threshold: -20, ratio: 4, attack: 0.002, release: 0.05, knee: 6 });
+    hiHatBus.connect(comp);
+
+    // ---------- Distortion ----------
+    const dist = new Tone.Distortion({ distortion: 0.3, oversample: "4x" });
+    comp.connect(dist);
+
+    // ---------- EQ ----------
+    const eq = new Tone.EQ3(-12, 0, 2);
+    dist.connect(eq);
+
+    // ---------- Reverb ----------
+    const reverb = new Tone.Reverb({ decay: 0.5, preDelay: 0.01, wet: 0.2 });
+    eq.connect(reverb);
+    reverb.toDestination();
+
+    let noiseLoop = null;
+
+    function triggerHiHat(time) {
+      metallicFM.triggerAttackRelease(currentNote, "16n", time);
+      noiseEnv.triggerAttackRelease(noiseEnv.decay, time);
+    }
+
+    // ---------- Start ----------
+    document.getElementById("startAll").addEventListener("click", async () => {
+      await Tone.start();
+      Tone.Transport.bpm.value = 140;
+
+      if (noiseLoop) noiseLoop.dispose();
+      noise.start();
+
+      // Hi-hat on upbeat only: second 8th note of each beat
+      noiseLoop = new Tone.Loop((time) => {
+        triggerHiHat(time);
+      }, "4n"); // Trigger every quarter note
+
+      // Schedule for upbeat: offset each trigger by an eighth note (0.5 beat)
+      noiseLoop.iterations = Infinity;
+      noiseLoop.callback = (time) => {
+        triggerHiHat(time + Tone.Time("8n"));
+      };
+
+      noiseLoop.start(0);
+
+      if (Tone.Transport.state !== "started") Tone.Transport.start();
+    });
+
+    // ---------- Stop ----------
+    document.getElementById("stopAll").addEventListener("click", () => {
+      Tone.Transport.stop();
+      Tone.Transport.cancel();
+
+      if (noiseLoop) {
+        noiseLoop.stop();
+        noiseLoop.dispose();
+        noiseLoop = null;
+      }
+      noise.stop();
+    });
+
+    // ---------- Hi-Hat Volume ----------
+    document.getElementById("busGain").addEventListener("input", (e) => {
+      hiHatBus.gain.value = parseFloat(e.target.value);
+      document.getElementById("busGainVal").textContent = e.target.value;
+    });
+  </script>
+</body>
+</html>
